@@ -6,7 +6,12 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.graphics.*
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -19,7 +24,10 @@ import android.os.Vibrator
 import android.view.WindowManager
 import org.opencv.android.OpenCVLoader
 import org.opencv.android.Utils
-import org.opencv.core.*
+import org.opencv.core.Core
+import org.opencv.core.Mat
+import org.opencv.core.MatOfPoint
+import org.opencv.core.Scalar
 import org.opencv.imgproc.Imgproc
 
 class ScreenService : Service() {
@@ -77,7 +85,11 @@ class ScreenService : Service() {
             try {
                 val plane = img.planes[0]
                 val buffer = plane.buffer
-                val bitmap = Bitmap.createBitmap(img.width, img.height, Bitmap.Config.ARGB_8888)
+                val bitmap = Bitmap.createBitmap(
+                    img.width,
+                    img.height,
+                    Bitmap.Config.ARGB_8888
+                )
                 bitmap.copyPixelsFromBuffer(buffer)
                 detectRed(bitmap)
             } finally {
@@ -146,7 +158,11 @@ class ScreenService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(
-                NotificationChannel(ch, "Vision", NotificationManager.IMPORTANCE_LOW)
+                NotificationChannel(
+                    ch,
+                    "Vision",
+                    NotificationManager.IMPORTANCE_LOW
+                )
             )
         }
         return Notification.Builder(this, ch)
