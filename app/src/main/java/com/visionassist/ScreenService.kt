@@ -18,16 +18,11 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
-import android.os.VibrationEffect
-import android.os.Vibrator
 import android.view.WindowManager
 import org.opencv.android.OpenCVLoader
-import org.opencv.android.Utils
-import org.opencv.core.Core
-import org.opencv.core.Mat
-import org.opencv.core.MatOfPoint
-import org.opencv.core.Scalar
-import org.opencv.imgproc.Imgproc
+import org.tensorflow.lite.Interpreter
+import java.io.File
+import java.net.URL
 
 class ScreenService : Service() {
 
@@ -35,13 +30,22 @@ class ScreenService : Service() {
     private var vDisplay: VirtualDisplay? = null
     private var reader: ImageReader? = null
     private var overlay: OverlayView? = null
-    private var lastVibrate = 0L
+    private var interpreter: Interpreter? = null
+    private val modelUrl =
+        "https://drive.google.com/uc?export=download&id=1nbVZNIrwCLoBqbMBISZmbWVXUELl0vJh"
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, buildNotification())
         OpenCVLoader.initDebug()
+
+        Thread {
+            val modelFile = ensureModelDownloaded()
+            if (modelFile != null) {
+                interpreter = Interpreter(modelFile)
+            }
+        }.start()
 
         val code = intent?.getIntExtra("resultCode", 0) ?: 0
         val data: Intent? = intent?.getParcelableExtra("data")
@@ -90,7 +94,7 @@ class ScreenService : Service() {
                     Bitmap.Config.ARGB_8888
                 )
                 bitmap.copyPixelsFromBuffer(buffer)
-                detectRed(bitmap)
+                detectEnemy(bitmap)
             } finally {
                 img.close()
             }
@@ -99,76 +103,66 @@ class ScreenService : Service() {
         return START_STICKY
     }
 
-    private fun detectRed(bmp: Bitmap) {
-        val mat = Mat()
-        Utils.bitmapToMat(bmp, mat)
+    private fun ensureModelDownloaded(): File? {
+        val outFile = File(filesDir, "weights_int8.tflite")
+        if (outFile.exists() && outFile.length() > 0) return outFile
 
-        val hsv = Mat()
-        Imgproc.cvtColor(mat, hsv, Imgproc.COLOR_RGB2HSV)
-
-        val m1 = Mat()
-        val m2 = Mat()
-        val mask = Mat()
-
-        Core.inRange(hsv, Scalar(0.0, 100.0, 70.0), Scalar(10.0, 255.0, 255.0), m1)
-        Core.inRange(hsv, Scalar(170.0, 100.0, 70.0), Scalar(180.0, 255.0, 255.0), m2)
-        Core.addWeighted(m1, 1.0, m2, 1.0, 0.0, mask)
-
-        val contours = ArrayList<MatOfPoint>()
-        Imgproc.findContours(
-            mask,
-            contours,
-            Mat(),
-            Imgproc.RETR_EXTERNAL,
-            Imgproc.CHAIN_APPROX_SIMPLE
-        )
-
-        val cx = bmp.width / 2
-        val cy = bmp.height / 2
-        val maxDist = 150.0
-
-        val validContours = contours.filter {
-            val area = Imgproc.contourArea(it)
-            if (area < 5.0 || area > 800.0) return@filter false
-            val r = Imgproc.boundingRect(it)
-            val dx = (r.x + r.width / 2) - cx
-            val dy = (r.y + r.height / 2) - cy
-            Math.sqrt((dx * dx + dy * dy).toDouble()) < maxDist
-        }
-
-        val big = validContours.maxByOrNull { Imgproc.contourArea(it) }
-        if (big != null) {
-            val r = Imgproc.boundingRect(big)
-            val pad = 60
-            overlay?.setTarget(
-                r.x - pad,
-                r.y - pad,
-                r.width + pad * 2,
-                r.height + pad * 2
-            )
-
-            val now = System.currentTimeMillis()
-            if (now - lastVibrate > 1500) {
-                lastVibrate = now
-                val v = getSystemService(VIBRATOR_SERVICE) as Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    v.vibrate(
-                        VibrationEffect.createOneShot(
-                            60,
-                            VibrationEffect.DEFAULT_AMPLITUDE
-                        )
-                    )
+        return try {
+            URL(modelUrl).openStream().use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
                 }
             }
+            outFile
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun detectEnemy(bmp: Bitmap) {
+        val interp = interpreter ?: return
+
+        val resized = Bitmap.createScaledBitmap(bmp, 640, 640, true)
+
+        val input = Array(1) { Array(640) { Array(640) { FloatArray(3) } } }
+
+        for (y in 0 until 640) {
+            for (x in 0 until 640) {
+                val pixel = resized.getPixel(x, y)
+                input[0][y][x][0] = Color.red(pixel) / 255f
+                input[0][y][x][1] = Color.green(pixel) / 255f
+                input[0][y][x][2] = Color.blue(pixel) / 255f
+            }
+        }
+
+        val output = Array(1) { Array(84) { FloatArray(8400) } }
+        interp.run(input, output)
+
+        var bestScore = 0f
+        var bestBox: FloatArray? = null
+
+        for (i in 0 until 8400) {
+            val conf = output[0][4][i]
+            if (conf > bestScore) {
+                bestScore = conf
+                bestBox = floatArrayOf(
+                    output[0][0][i],
+                    output[0][1][i],
+                    output[0][2][i],
+                    output[0][3][i]
+                )
+            }
+        }
+
+        if (bestBox != null && bestScore > 0.3f) {
+            val x = (bestBox[0] * 640).toInt()
+            val y = (bestBox[1] * 640).toInt()
+            val w = ((bestBox[2] - bestBox[0]) * 640).toInt()
+            val h = ((bestBox[3] - bestBox[1]) * 640).toInt()
+            overlay?.setTarget(x, y, w, h)
         } else {
             overlay?.clearTarget()
         }
-
-        mat.release()
-        hsv.release()
-        m1.release()
-        m2.release()
-        mask.release()
     }
 
     private fun buildNotification(): Notification {
@@ -194,6 +188,7 @@ class ScreenService : Service() {
         vDisplay?.release()
         projection?.stop()
         (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(overlay)
+        interpreter?.close()
         super.onDestroy()
     }
 }
@@ -222,7 +217,7 @@ class OverlayView(ctx: Context) : android.view.View(ctx) {
     }
 
     fun clearTarget() {
-        this.hasTarget = false
+        hasTarget = false
         postInvalidate()
     }
 
