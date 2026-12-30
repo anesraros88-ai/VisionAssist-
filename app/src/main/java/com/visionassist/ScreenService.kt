@@ -11,7 +11,6 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.ImageReader
@@ -42,7 +41,7 @@ class ScreenService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(1, buildNotification())
-        OpenCVLoader.initLocal()
+        OpenCVLoader.initDebug()
 
         val code = intent?.getIntExtra("resultCode", 0) ?: 0
         val data: Intent? = intent?.getParcelableExtra("data")
@@ -127,7 +126,7 @@ class ScreenService : Service() {
         val big = contours.maxByOrNull { Imgproc.contourArea(it) }
         if (big != null && Imgproc.contourArea(big) > 500) {
             val r = Imgproc.boundingRect(big)
-            overlay?.setTarget(r)
+            overlay?.setTarget(r.x, r.y, r.width, r.height)
 
             val now = System.currentTimeMillis()
             if (now - lastVibrate > 1500) {
@@ -143,7 +142,7 @@ class ScreenService : Service() {
                 }
             }
         } else {
-            overlay?.setTarget(null)
+            overlay?.clearTarget()
         }
 
         mat.release()
@@ -182,20 +181,42 @@ class ScreenService : Service() {
 
 class OverlayView(ctx: Context) : android.view.View(ctx) {
 
-    private var rect: Rect? = null
+    private var x = 0
+    private var y = 0
+    private var w = 0
+    private var h = 0
+    private var hasTarget = false
+
     private val paint = Paint().apply {
         color = Color.RED
         style = Paint.Style.STROKE
         strokeWidth = 6f
     }
 
-    fun setTarget(r: Rect?) {
-        rect = r
+    fun setTarget(x: Int, y: Int, w: Int, h: Int) {
+        this.x = x
+        this.y = y
+        this.w = w
+        this.h = h
+        this.hasTarget = true
+        postInvalidate()
+    }
+
+    fun clearTarget() {
+        this.hasTarget = false
         postInvalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        rect?.let { canvas.drawRect(it, paint) }
+        if (hasTarget) {
+            canvas.drawRect(
+                x.toFloat(),
+                y.toFloat(),
+                (x + w).toFloat(),
+                (y + h).toFloat(),
+                paint
+            )
+        }
     }
 }
