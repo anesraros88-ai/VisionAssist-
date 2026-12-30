@@ -65,10 +65,7 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnStop).setOnClickListener {
             // ✨ إيقاف نظيف عبر Action بدل stopService
-            val stopIntent = Intent(this, ScreenService::class.java).apply {
-                action = ScreenService.ACTION_STOP
-            }
-            startService(stopIntent)
+            stopService(Intent(this, ScreenService::class.java))
             tvStatus.text = "Stopped"
         }
     }
