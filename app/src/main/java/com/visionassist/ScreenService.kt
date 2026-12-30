@@ -110,8 +110,8 @@ class ScreenService : Service() {
         val m2 = Mat()
         val mask = Mat()
 
-        Core.inRange(hsv, Scalar(0.0, 120.0, 70.0), Scalar(10.0, 255.0, 255.0), m1)
-        Core.inRange(hsv, Scalar(170.0, 120.0, 70.0), Scalar(180.0, 255.0, 255.0), m2)
+        Core.inRange(hsv, Scalar(0.0, 100.0, 70.0), Scalar(10.0, 255.0, 255.0), m1)
+        Core.inRange(hsv, Scalar(170.0, 100.0, 70.0), Scalar(180.0, 255.0, 255.0), m2)
         Core.addWeighted(m1, 1.0, m2, 1.0, 0.0, mask)
 
         val contours = ArrayList<MatOfPoint>()
@@ -123,10 +123,29 @@ class ScreenService : Service() {
             Imgproc.CHAIN_APPROX_SIMPLE
         )
 
-        val big = contours.maxByOrNull { Imgproc.contourArea(it) }
-        if (big != null && Imgproc.contourArea(big) > 500) {
+        val cx = bmp.width / 2
+        val cy = bmp.height / 2
+        val maxDist = 150.0
+
+        val validContours = contours.filter {
+            val area = Imgproc.contourArea(it)
+            if (area < 5.0 || area > 800.0) return@filter false
+            val r = Imgproc.boundingRect(it)
+            val dx = (r.x + r.width / 2) - cx
+            val dy = (r.y + r.height / 2) - cy
+            Math.sqrt((dx * dx + dy * dy).toDouble()) < maxDist
+        }
+
+        val big = validContours.maxByOrNull { Imgproc.contourArea(it) }
+        if (big != null) {
             val r = Imgproc.boundingRect(big)
-            overlay?.setTarget(r.x, r.y, r.width, r.height)
+            val pad = 60
+            overlay?.setTarget(
+                r.x - pad,
+                r.y - pad,
+                r.width + pad * 2,
+                r.height + pad * 2
+            )
 
             val now = System.currentTimeMillis()
             if (now - lastVibrate > 1500) {
